@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Kefir" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#0b0b16</item>
+        <item name="android:statusBarColor">#0b0b16</item>
+        <item name="android:navigationBarColor">#0b0b16</item>
+        <item name="colorPrimary">#5d4ef0</item>
+        <item name="colorPrimaryDark">#0b0b16</item>
+        <item name="colorAccent">#5d4ef0</item>
+    </style>
+</resources>
