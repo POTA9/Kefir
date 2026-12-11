@@ -29,10 +29,12 @@ class KefirTileService : TileService() {
         }
 
         if (newState) {
+            KefirKeepAliveJobService.schedule(this)
             if (AppPrefs.getRooms(this).isNotEmpty()) {
                 ContextCompat.startForegroundService(this, serviceIntent)
             }
         } else {
+            KefirKeepAliveJobService.cancel(this)
             stopService(serviceIntent)
         }
 

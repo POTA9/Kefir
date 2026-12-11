@@ -10,7 +10,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.InputType
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
@@ -187,6 +190,23 @@ class MainActivity : AppCompatActivity() {
         webView.onPause()
     }
 
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryOptimizationExemptionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (AppPrefs.wasBatteryPrompted(this)) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            AppPrefs.setBatteryPrompted(this, true)
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun openRoomInWebView(roomId: String) {
         val safeRoomId = JSONObject.quote(roomId)
         webView.post {
@@ -214,7 +234,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (AppPrefs.isBackgroundEnabled(this) && AppPrefs.getRooms(this).isNotEmpty()) {
             ContextCompat.startForegroundService(this, intent)
+            KefirKeepAliveJobService.schedule(this)
+            requestBatteryOptimizationExemptionOnce()
         } else {
+            KefirKeepAliveJobService.cancel(this)
             stopService(intent)
         }
     }

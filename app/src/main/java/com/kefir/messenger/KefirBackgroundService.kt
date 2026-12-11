@@ -20,13 +20,14 @@ import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.Query
+import com.google.firebase.database.ValueEventListener
 
 class KefirBackgroundService : Service() {
 
     companion object {
         const val ACTION_SYNC_ROOMS = "com.kefir.messenger.ACTION_SYNC_ROOMS"
         const val EXTRA_ROOM_ID = "roomId"
-        private const val BG_CHANNEL_ID = "kefir_bg_channel"
+        private const val BG_CHANNEL_ID = "kefir_bg_channel_v2"
         private const val MSG_CHANNEL_ID = "kefir_msg_channel"
         private const val BG_NOTIF_ID = 1001
     }
@@ -42,10 +43,14 @@ class KefirBackgroundService : Service() {
         startForegroundCompat()
         initFirebase()
         refreshRoomListeners()
+        if (AppPrefs.isBackgroundEnabled(this)) {
+            KefirKeepAliveJobService.schedule(this)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!AppPrefs.isBackgroundEnabled(this)) {
+            KefirKeepAliveJobService.cancel(this)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             } else {
@@ -57,6 +62,7 @@ class KefirBackgroundService : Service() {
         }
         startForegroundCompat()
         refreshRoomListeners()
+        KefirKeepAliveJobService.schedule(this)
         return START_STICKY
     }
 
@@ -86,11 +92,12 @@ class KefirBackgroundService : Service() {
                 )
             }
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            alarmManager.set(
-                AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + 2000L,
-                pendingIntent
-            )
+            val triggerAt = SystemClock.elapsedRealtime() + 1000L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+            } else {
+                alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+            }
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -111,11 +118,17 @@ class KefirBackgroundService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openAppIntent)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                BG_NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(BG_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(BG_NOTIF_ID, notification)
@@ -152,18 +165,67 @@ class KefirBackgroundService : Service() {
 
         for (room in rooms) {
             if (!roomListeners.containsKey(room.roomId)) {
-                attachRoomListener(db, room)
+                checkUnreadMessagesAndAttach(db, room)
             }
         }
     }
 
+    private fun checkUnreadMessagesAndAttach(db: FirebaseDatabase, room: RoomInfo) {
+        val messagesRef = db.getReference("rooms/${room.roomId}/messages")
+        messagesRef.orderByKey().limitToLast(15).addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val myUserId = AppPrefs.getUserId(this@KefirBackgroundService)
+                var lastNotifiedTs = AppPrefs.getLastNotifiedTs(this@KefirBackgroundService, room.roomId)
+                var hasUnreadToNotify = false
+                var maxTsSeen = lastNotifiedTs
+
+                for (child in snapshot.children) {
+                    val ts = child.child("ts").getValue(Long::class.java) ?: 0L
+                    val from = child.child("from").getValue(String::class.java) ?: ""
+                    val deleted = child.child("deleted").getValue(Boolean::class.java) ?: false
+                    val delivered = child.child("delivered").getValue(Boolean::class.java) ?: false
+
+                    if (ts > maxTsSeen) {
+                        maxTsSeen = ts
+                    }
+                    if (deleted || from.isEmpty() || from == myUserId) continue
+
+                    val isNewerThanLast = lastNotifiedTs > 0L && ts > lastNotifiedTs
+                    val isUndelivered = !delivered
+                    if (isUndelivered || isNewerThanLast) {
+                        hasUnreadToNotify = true
+                    }
+                }
+
+                if (maxTsSeen > lastNotifiedTs) {
+                    AppPrefs.setLastNotifiedTs(this@KefirBackgroundService, room.roomId, maxTsSeen)
+                }
+
+                if (hasUnreadToNotify) {
+                    val isViewingThisRoom = AppPrefs.isAppInForeground(this@KefirBackgroundService) &&
+                        AppPrefs.getCurrentRoomId(this@KefirBackgroundService) == room.roomId
+                    if (!isViewingThisRoom) {
+                        val latestName = AppPrefs.getRooms(this@KefirBackgroundService)
+                            .firstOrNull { it.roomId == room.roomId }?.name ?: room.name
+                        showIncomingMessageNotification(room.roomId, latestName)
+                    }
+                }
+
+                attachRoomListener(db, room)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                attachRoomListener(db, room)
+            }
+        })
+    }
+
     private fun attachRoomListener(db: FirebaseDatabase, room: RoomInfo) {
+        if (roomListeners.containsKey(room.roomId)) return
+
         val query = db.getReference("rooms/${room.roomId}/messages")
             .orderByKey()
             .limitToLast(1)
-
-        val listenerAttachedAt = System.currentTimeMillis()
-        var initialSnapshotHandled = false
 
         val listener = object : ChildEventListener {
             override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
@@ -172,19 +234,10 @@ class KefirBackgroundService : Service() {
                 val deleted = snapshot.child("deleted").getValue(Boolean::class.java) ?: false
 
                 val lastNotifiedTs = AppPrefs.getLastNotifiedTs(this@KefirBackgroundService, room.roomId)
-
-                if (!initialSnapshotHandled) {
-                    initialSnapshotHandled = true
-                    if (ts > lastNotifiedTs) {
-                        AppPrefs.setLastNotifiedTs(this@KefirBackgroundService, room.roomId, ts)
-                    }
-                    return
-                }
-
                 if (deleted) return
                 val myUserId = AppPrefs.getUserId(this@KefirBackgroundService)
                 if (from == myUserId) return
-                if (ts <= lastNotifiedTs || ts < listenerAttachedAt - 3000L) return
+                if (ts <= lastNotifiedTs) return
 
                 AppPrefs.setLastNotifiedTs(this@KefirBackgroundService, room.roomId, ts)
 
@@ -248,7 +301,7 @@ class KefirBackgroundService : Service() {
             val bgChannel = NotificationChannel(
                 BG_CHANNEL_ID,
                 "Фоновая работа",
-                NotificationManager.IMPORTANCE_MIN
+                NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Поддержание соединения для получения сообщений в фоне"
                 setShowBadge(false)

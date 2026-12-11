@@ -12,6 +12,7 @@ object AppPrefs {
     private const val KEY_ROOMS_JSON = "rooms_json"
     private const val KEY_IS_FOREGROUND = "is_foreground"
     private const val KEY_BG_ENABLED = "bg_enabled"
+    private const val KEY_BATTERY_PROMPTED = "battery_prompted"
     private const val KEY_LAST_TS_PREFIX = "last_ts_"
 
     private fun prefs(context: Context) =
@@ -44,6 +45,13 @@ object AppPrefs {
 
     fun isBackgroundEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_BG_ENABLED, true)
+
+    fun wasBatteryPrompted(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BATTERY_PROMPTED, false)
+
+    fun setBatteryPrompted(context: Context, prompted: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BATTERY_PROMPTED, prompted).apply()
+    }
 
     fun getRooms(context: Context): List<RoomInfo> {
         val raw = prefs(context).getString(KEY_ROOMS_JSON, "[]") ?: "[]"
