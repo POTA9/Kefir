@@ -16,18 +16,25 @@ class KefirKeepAliveJobService : JobService() {
 
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+            if (scheduler.getPendingJob(JOB_ID) != null) return
             val component = ComponentName(context, KefirKeepAliveJobService::class.java)
             val jobInfo = JobInfo.Builder(JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(15 * 60 * 1000L)
                 .setPersisted(true)
                 .build()
-            scheduler.schedule(jobInfo)
+            try {
+                scheduler.schedule(jobInfo)
+            } catch (_: Exception) {
+            }
         }
 
         fun cancel(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            scheduler.cancel(JOB_ID)
+            try {
+                scheduler.cancel(JOB_ID)
+            } catch (_: Exception) {
+            }
         }
     }
 

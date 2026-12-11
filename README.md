@@ -2,9 +2,9 @@
 
 **Кефир** — это Android-приложение (клиент веб-мессенджера) со сквозным шифрованием (E2EE) на базе Firebase Realtime Database и фоновыми уведомлениями. Интерфейс работает внутри изолированного `WebView` по защищённому контексту `WebViewAssetLoader`, ключи шифрования остаются только на устройстве в `localStorage`, а нативный фоновый сервис отслеживает входящие сообщения даже при свёрнутом приложении или выключенном экране.
 
-🔗 [Скачать Кефир](https://github.com/POTA9/Kefir/releases/tag/v1.3)
+🔗 [Скачать Кефир](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FPOTA9%2FKefir%2Freleases)
 
-🔗 [Открыть Кефир (веб-версия)](https://pota9.github.io/-/)
+🔗 [Открыть Кефир (веб-версия)](https://www.google.com/search?q=https%3A%2F%2Fpota9.github.io%2F-%2F)
 
 ## ✨ Возможности
 
