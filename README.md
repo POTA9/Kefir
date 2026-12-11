@@ -4,7 +4,7 @@
 
 🔗 [Скачать Кефир](https://github.com/POTA9/Kefir/releases/tag/v1.3)
 
-🔗 [Открыть Кефир (веб-версия)](https://www.google.com/search?q=https%3A%2F%2Fpota9.github.io%2F-%2F)
+🔗 [Открыть Кефир (веб-версия)](https://pota9.github.io/-/)
 
 ## ✨ Возможности
 
