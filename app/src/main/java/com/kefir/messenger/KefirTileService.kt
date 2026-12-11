@@ -9,20 +9,28 @@ import androidx.core.content.ContextCompat
 
 class KefirTileService : TileService() {
 
+    companion object {
+        @Volatile
+        private var lastActivatedAtMs: Long = 0L
+    }
+
     override fun onTileAdded() {
         super.onTileAdded()
-        updateTileState()
+        syncAndApplyTileState()
     }
 
     override fun onStartListening() {
         super.onStartListening()
-        updateTileState()
+        syncAndApplyTileState()
     }
 
     override fun onClick() {
         super.onClick()
         val currentlyActive = AppPrefs.isBackgroundEnabled(this) &&
-            (KefirBackgroundService.isRunning || AppPrefs.getRooms(this).isEmpty())
+            (KefirBackgroundService.isRunning ||
+                AppPrefs.getRooms(this).isEmpty() ||
+                (System.currentTimeMillis() - lastActivatedAtMs) < 2500L)
+
         val newState = !currentlyActive
         AppPrefs.setBackgroundEnabled(this, newState)
 
@@ -31,26 +39,36 @@ class KefirTileService : TileService() {
         }
 
         if (newState) {
+            lastActivatedAtMs = System.currentTimeMillis()
             KefirKeepAliveJobService.schedule(this)
             if (AppPrefs.getRooms(this).isNotEmpty()) {
-                ContextCompat.startForegroundService(this, serviceIntent)
+                try {
+                    ContextCompat.startForegroundService(this, serviceIntent)
+                } catch (_: Exception) {
+                }
             }
         } else {
+            lastActivatedAtMs = 0L
             KefirKeepAliveJobService.cancel(this)
             stopService(serviceIntent)
         }
 
-        updateTileState()
+        applyTileState(newState)
     }
 
-    private fun updateTileState() {
-        val tile = qsTile ?: return
+    private fun syncAndApplyTileState() {
         var enabled = AppPrefs.isBackgroundEnabled(this)
-        if (enabled && AppPrefs.getRooms(this).isNotEmpty() && !KefirBackgroundService.isRunning) {
+        val withinGraceWindow = (System.currentTimeMillis() - lastActivatedAtMs) < 2500L
+        if (enabled && !withinGraceWindow && AppPrefs.getRooms(this).isNotEmpty() && !KefirBackgroundService.isRunning) {
             enabled = false
             AppPrefs.setBackgroundEnabled(this, false)
             KefirKeepAliveJobService.cancel(this)
         }
+        applyTileState(enabled)
+    }
+
+    private fun applyTileState(enabled: Boolean) {
+        val tile = qsTile ?: return
         tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Кефир"
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification)
