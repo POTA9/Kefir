@@ -158,7 +158,6 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        AppPrefs.setBackgroundEnabled(this, true)
         requestNotificationPermissionIfNeeded()
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
     }
