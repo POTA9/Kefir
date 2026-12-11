@@ -11,6 +11,7 @@ object AppPrefs {
     private const val KEY_CURRENT_ROOM_ID = "current_room_id"
     private const val KEY_ROOMS_JSON = "rooms_json"
     private const val KEY_IS_FOREGROUND = "is_foreground"
+    private const val KEY_BG_ENABLED = "bg_enabled"
     private const val KEY_LAST_TS_PREFIX = "last_ts_"
 
     private fun prefs(context: Context) =
@@ -36,6 +37,13 @@ object AppPrefs {
 
     fun isAppInForeground(context: Context): Boolean =
         prefs(context).getBoolean(KEY_IS_FOREGROUND, false)
+
+    fun setBackgroundEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BG_ENABLED, enabled).apply()
+    }
+
+    fun isBackgroundEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BG_ENABLED, true)
 
     fun getRooms(context: Context): List<RoomInfo> {
         val raw = prefs(context).getString(KEY_ROOMS_JSON, "[]") ?: "[]"

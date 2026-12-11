@@ -209,12 +209,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startBackgroundServiceIfNeeded() {
-        val rooms = AppPrefs.getRooms(this)
-        if (rooms.isNotEmpty()) {
-            val intent = Intent(this, KefirBackgroundService::class.java).apply {
-                action = KefirBackgroundService.ACTION_SYNC_ROOMS
-            }
+        val intent = Intent(this, KefirBackgroundService::class.java).apply {
+            action = KefirBackgroundService.ACTION_SYNC_ROOMS
+        }
+        if (AppPrefs.isBackgroundEnabled(this) && AppPrefs.getRooms(this).isNotEmpty()) {
             ContextCompat.startForegroundService(this, intent)
+        } else {
+            stopService(intent)
         }
     }
 
@@ -225,7 +226,7 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(applicationContext, KefirBackgroundService::class.java).apply {
                 action = KefirBackgroundService.ACTION_SYNC_ROOMS
             }
-            if (AppPrefs.getRooms(applicationContext).isNotEmpty()) {
+            if (AppPrefs.isBackgroundEnabled(applicationContext) && AppPrefs.getRooms(applicationContext).isNotEmpty()) {
                 ContextCompat.startForegroundService(applicationContext, intent)
             } else {
                 applicationContext.stopService(intent)
