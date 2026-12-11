@@ -179,6 +179,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         AppPrefs.setAppInForeground(this, true)
         webView.onResume()
+        if (isPageLoaded) {
+            webView.post {
+                webView.evaluateJavascript("if(window.onAndroidResume){window.onAndroidResume();}", null)
+            }
+        }
     }
 
     override fun onPause() {

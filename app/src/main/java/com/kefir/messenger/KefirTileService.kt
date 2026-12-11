@@ -21,7 +21,9 @@ class KefirTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val newState = !AppPrefs.isBackgroundEnabled(this)
+        val currentlyActive = AppPrefs.isBackgroundEnabled(this) &&
+            (KefirBackgroundService.isRunning || AppPrefs.getRooms(this).isEmpty())
+        val newState = !currentlyActive
         AppPrefs.setBackgroundEnabled(this, newState)
 
         val serviceIntent = Intent(this, KefirBackgroundService::class.java).apply {
@@ -43,7 +45,12 @@ class KefirTileService : TileService() {
 
     private fun updateTileState() {
         val tile = qsTile ?: return
-        val enabled = AppPrefs.isBackgroundEnabled(this)
+        var enabled = AppPrefs.isBackgroundEnabled(this)
+        if (enabled && AppPrefs.getRooms(this).isNotEmpty() && !KefirBackgroundService.isRunning) {
+            enabled = false
+            AppPrefs.setBackgroundEnabled(this, false)
+            KefirKeepAliveJobService.cancel(this)
+        }
         tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Кефир"
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification)

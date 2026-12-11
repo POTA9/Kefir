@@ -7,7 +7,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
+import android.service.quicksettings.TileService
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -30,6 +32,8 @@ class KefirBackgroundService : Service() {
         private const val BG_CHANNEL_ID = "kefir_bg_channel_v2"
         private const val MSG_CHANNEL_ID = "kefir_msg_channel"
         private const val BG_NOTIF_ID = 1001
+        @Volatile
+        var isRunning: Boolean = false
     }
 
     private data class ListenerEntry(val query: Query, val listener: ChildEventListener)
@@ -39,6 +43,7 @@ class KefirBackgroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createNotificationChannels()
         startForegroundCompat()
         initFirebase()
@@ -62,13 +67,24 @@ class KefirBackgroundService : Service() {
         }
         startForegroundCompat()
         refreshRoomListeners()
+        isRunning = true
         KefirKeepAliveJobService.schedule(this)
+        requestTileRefresh()
         return START_STICKY
     }
 
     override fun onDestroy() {
+        isRunning = false
         clearAllListeners()
+        requestTileRefresh()
         super.onDestroy()
+    }
+
+    private fun requestTileRefresh() {
+        try {
+            TileService.requestListeningState(this, ComponentName(this, KefirTileService::class.java))
+        } catch (_: Exception) {
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
