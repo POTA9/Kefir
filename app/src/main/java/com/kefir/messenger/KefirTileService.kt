@@ -60,7 +60,7 @@ class KefirTileService : TileService() {
                 }
             }
             applyTileState(
-                active = KefirBackgroundService.isRunning || AppPrefs.isAppInForeground(this) || AppPrefs.getRooms(this).isNotEmpty(),
+                active = KefirBackgroundService.isRunning || AppPrefs.getRooms(this).isNotEmpty(),
                 pinned = true
             )
         } else {
@@ -68,7 +68,7 @@ class KefirTileService : TileService() {
             KefirKeepAliveJobService.cancel(this)
             stopService(serviceIntent)
             applyTileState(
-                active = AppPrefs.isAppInForeground(this),
+                active = false,
                 pinned = false
             )
         }
@@ -76,9 +76,9 @@ class KefirTileService : TileService() {
 
     private fun syncAndApplyTileState() {
         val withinGraceWindow = (System.currentTimeMillis() - lastActivatedAtMs) < 2500L
-        val canReceive = KefirBackgroundService.isRunning ||
-            AppPrefs.isAppInForeground(this) ||
-            (AppPrefs.isTilePinned(this) && withinGraceWindow && AppPrefs.getRooms(this).isNotEmpty())
+        val canReceive = AppPrefs.isBackgroundEnabled(this) &&
+            (KefirBackgroundService.isRunning ||
+                ((AppPrefs.isTilePinned(this) || withinGraceWindow) && withinGraceWindow && AppPrefs.getRooms(this).isNotEmpty()))
         applyTileState(active = canReceive, pinned = AppPrefs.isTilePinned(this))
     }
 
