@@ -1656,6 +1656,48 @@ html, body {
                     currentRoom: targetRoom
                 }).catch(error => console.error('Error updating global presence:', error));
             }
+
+// ========== ANDROID NATIVE BRIDGE ==========
+function syncStateToAndroid() {
+    if (!window.AndroidBridge) return;
+    try {
+        const saved = JSON.parse(localStorage.getItem('e2ee_rooms') || '{}');
+        const roomList = Object.entries(saved).map(([id, data]) => ({
+            roomId: id,
+            name: (data && data.name) ? data.name : ('Чат ' + id)
+        }));
+        window.AndroidBridge.syncState(
+            userId || '',
+            currentRoomId || '',
+            JSON.stringify(roomList)
+        );
+    } catch (e) {
+        console.error('AndroidBridge sync error:', e);
+    }
+}
+
+window.onAndroidResume = function() {
+    syncGlobalPresenceState();
+    syncLatestMessagesOnWake();
+};
+
+window.openRoomFromAndroid = function(roomId) {
+    if (!roomId) return;
+    try { db.goOnline(); } catch (_) {}
+    pendingAndroidRoomId = roomId;
+    if (typeof rooms !== 'undefined' && rooms.has(roomId)) {
+        pendingAndroidRoomId = null;
+        if (currentRoomId === roomId) {
+            syncLatestMessagesOnWake();
+        } else {
+            switchRoom(roomId);
+        }
+        if (typeof closeSidebarNow === 'function') {
+            closeSidebarNow();
+        }
+    }
+};
+// ===========================================
 // Состояние для ответа на сообщение
 let replyToMessage = null; // { id, text, from, authorName }
 let roomsState = new Map();
@@ -1744,7 +1786,7 @@ function triggerIncomingAlert(roomId, msgKey, msg, isLiveEvent = false) {
     const roomInfo = rooms.get(roomId);
     const roomTitle = (roomInfo && roomInfo.name) ? roomInfo.name : `Чат ${roomId}`;
 
-    if ('Notification' in window && Notification.permission === 'granted') {
+    if (!window.AndroidBridge && 'Notification' in window && Notification.permission === 'granted') {
         const n = new Notification(roomTitle, {
             body: '• Новое сообщение',
             tag: `kefir-room-${roomId}`,
@@ -2312,6 +2354,11 @@ function getUserColor(userId) {
 
             // Copy text to clipboard
             async function copyToClipboard(text) {
+                if (window.AndroidBridge && typeof window.AndroidBridge.copyText === 'function') {
+                    window.AndroidBridge.copyText(text);
+                    showStatus('✅ Скопировано в буфер');
+                    return;
+                }
                 try {
                     await navigator.clipboard.writeText(text);
                     showStatus('✅ Скопировано в буфер');
@@ -2515,6 +2562,7 @@ async function checkAllRoomsSize() {
                     lastAccessed: Date.now()
                 };
                 localStorage.setItem('e2ee_rooms', JSON.stringify(saved));
+                syncStateToAndroid();
             }
 
             function loadSavedRooms() {
@@ -2794,6 +2842,7 @@ latestSeenTsByRoom.delete(roomId);
                     if (roomPresenceRef) roomPresenceRef.off();
                 }
                 
+                syncStateToAndroid();
                 showStatus('🗑️ Чат удален');
             }
 
@@ -3200,7 +3249,7 @@ async function switchRoom(roomId) {
 
     // Гарантируем, что слушатели индикаторов в меню висят на всех комнатах
     ensureAllRoomMenuListeners();
-   
+    syncStateToAndroid();
 }
     
     
@@ -4202,7 +4251,8 @@ async function initialize() {
 
 setupScrollHandler();
 
-ensureAllRoomMenuListeners()
+ensureAllRoomMenuListeners();
+    syncStateToAndroid();
 }
             initialize();
 
