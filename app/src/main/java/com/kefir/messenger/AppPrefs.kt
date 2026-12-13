@@ -12,6 +12,7 @@ object AppPrefs {
     private const val KEY_ROOMS_JSON = "rooms_json"
     private const val KEY_IS_FOREGROUND = "is_foreground"
     private const val KEY_BG_ENABLED = "bg_enabled"
+    private const val KEY_TILE_PINNED = "tile_pinned"
     private const val KEY_BATTERY_PROMPTED = "battery_prompted"
     private const val KEY_LAST_TS_PREFIX = "last_ts_"
 
@@ -44,7 +45,14 @@ object AppPrefs {
     }
 
     fun isBackgroundEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_BG_ENABLED, true)
+        prefs(context).getBoolean(KEY_BG_ENABLED, false)
+
+    fun setTilePinned(context: Context, pinned: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TILE_PINNED, pinned).apply()
+    }
+
+    fun isTilePinned(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TILE_PINNED, false)
 
     fun wasBatteryPrompted(context: Context): Boolean =
         prefs(context).getBoolean(KEY_BATTERY_PROMPTED, false)

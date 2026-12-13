@@ -6,7 +6,9 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
+import android.service.quicksettings.TileService
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -176,6 +178,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppPrefs.setAppInForeground(this, true)
+        AppPrefs.setBackgroundEnabled(this, true)
+        startBackgroundServiceIfNeeded()
+        refreshQuickTile()
+    }
+
     override fun onResume() {
         super.onResume()
         AppPrefs.setAppInForeground(this, true)
@@ -185,12 +195,35 @@ class MainActivity : AppCompatActivity() {
                 webView.evaluateJavascript("if(window.onAndroidResume){window.onAndroidResume();}", null)
             }
         }
+        refreshQuickTile()
     }
 
     override fun onPause() {
         super.onPause()
-        AppPrefs.setAppInForeground(this, false)
         webView.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            AppPrefs.setAppInForeground(this, false)
+            if (!AppPrefs.isTilePinned(this)) {
+                AppPrefs.setBackgroundEnabled(this, false)
+                KefirKeepAliveJobService.cancel(this)
+                try {
+                    stopService(Intent(this, KefirBackgroundService::class.java))
+                } catch (_: Exception) {
+                }
+            }
+            refreshQuickTile()
+        }
+    }
+
+    private fun refreshQuickTile() {
+        try {
+            TileService.requestListeningState(this, ComponentName(this, KefirTileService::class.java))
+        } catch (_: Exception) {
+        }
     }
 
     private fun openRoomInWebView(roomId: String) {
@@ -221,7 +254,9 @@ class MainActivity : AppCompatActivity() {
             }
             if (AppPrefs.isBackgroundEnabled(this) && AppPrefs.getRooms(this).isNotEmpty()) {
                 ContextCompat.startForegroundService(this, intent)
-                KefirKeepAliveJobService.schedule(this)
+                if (AppPrefs.isTilePinned(this)) {
+                    KefirKeepAliveJobService.schedule(this)
+                }
             } else {
                 KefirKeepAliveJobService.cancel(this)
                 stopService(intent)

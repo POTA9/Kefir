@@ -21,17 +21,29 @@ class KefirTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        if (AppPrefs.isTilePinned(this) && AppPrefs.getRooms(this).isNotEmpty() && !KefirBackgroundService.isRunning) {
+            try {
+                val intent = Intent(this, KefirBackgroundService::class.java).apply {
+                    action = KefirBackgroundService.ACTION_SYNC_ROOMS
+                }
+                ContextCompat.startForegroundService(this, intent)
+                KefirKeepAliveJobService.schedule(this)
+                lastActivatedAtMs = System.currentTimeMillis()
+            } catch (_: Exception) {
+            }
+        }
         syncAndApplyTileState()
     }
 
     override fun onClick() {
         super.onClick()
-        val currentlyActive = AppPrefs.isBackgroundEnabled(this) &&
-            (KefirBackgroundService.isRunning ||
-                AppPrefs.getRooms(this).isEmpty() ||
-                (System.currentTimeMillis() - lastActivatedAtMs) < 2500L)
+        val withinGraceWindow = (System.currentTimeMillis() - lastActivatedAtMs) < 2500L
+        val currentlyActive = AppPrefs.isTilePinned(this) ||
+            KefirBackgroundService.isRunning ||
+            (AppPrefs.isBackgroundEnabled(this) && withinGraceWindow)
 
         val newState = !currentlyActive
+        AppPrefs.setTilePinned(this, newState)
         AppPrefs.setBackgroundEnabled(this, newState)
 
         val serviceIntent = Intent(this, KefirBackgroundService::class.java).apply {
@@ -47,33 +59,40 @@ class KefirTileService : TileService() {
                 } catch (_: Exception) {
                 }
             }
+            applyTileState(
+                active = KefirBackgroundService.isRunning || AppPrefs.isAppInForeground(this) || AppPrefs.getRooms(this).isNotEmpty(),
+                pinned = true
+            )
         } else {
             lastActivatedAtMs = 0L
             KefirKeepAliveJobService.cancel(this)
             stopService(serviceIntent)
+            applyTileState(
+                active = AppPrefs.isAppInForeground(this),
+                pinned = false
+            )
         }
-
-        applyTileState(newState)
     }
 
     private fun syncAndApplyTileState() {
-        var enabled = AppPrefs.isBackgroundEnabled(this)
         val withinGraceWindow = (System.currentTimeMillis() - lastActivatedAtMs) < 2500L
-        if (enabled && !withinGraceWindow && AppPrefs.getRooms(this).isNotEmpty() && !KefirBackgroundService.isRunning) {
-            enabled = false
-            AppPrefs.setBackgroundEnabled(this, false)
-            KefirKeepAliveJobService.cancel(this)
-        }
-        applyTileState(enabled)
+        val canReceive = KefirBackgroundService.isRunning ||
+            AppPrefs.isAppInForeground(this) ||
+            (AppPrefs.isTilePinned(this) && withinGraceWindow && AppPrefs.getRooms(this).isNotEmpty())
+        applyTileState(active = canReceive, pinned = AppPrefs.isTilePinned(this))
     }
 
-    private fun applyTileState(enabled: Boolean) {
+    private fun applyTileState(active: Boolean, pinned: Boolean) {
         val tile = qsTile ?: return
-        tile.state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Кефир"
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (enabled) "Фон включён" else "Фон выключен"
+            tile.subtitle = when {
+                active && pinned -> "Уведомления вкл (закреплено)"
+                active -> "Уведомления вкл"
+                else -> "Уведомления выкл"
+            }
         }
         tile.updateTile()
     }

@@ -48,8 +48,10 @@ class KefirBackgroundService : Service() {
         startForegroundCompat()
         initFirebase()
         refreshRoomListeners()
-        if (AppPrefs.isBackgroundEnabled(this)) {
+        if (AppPrefs.isTilePinned(this)) {
+            if (AppPrefs.isTilePinned(this)) {
             KefirKeepAliveJobService.schedule(this)
+        }
         }
     }
 
@@ -68,7 +70,9 @@ class KefirBackgroundService : Service() {
         startForegroundCompat()
         refreshRoomListeners()
         isRunning = true
-        KefirKeepAliveJobService.schedule(this)
+        if (AppPrefs.isTilePinned(this)) {
+            KefirKeepAliveJobService.schedule(this)
+        }
         requestTileRefresh()
         return START_STICKY
     }
@@ -88,7 +92,7 @@ class KefirBackgroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (AppPrefs.isBackgroundEnabled(this) && AppPrefs.getRooms(this).isNotEmpty()) {
+        if (AppPrefs.isTilePinned(this) && AppPrefs.getRooms(this).isNotEmpty()) {
             val restartIntent = Intent(applicationContext, KefirBackgroundService::class.java).apply {
                 action = ACTION_SYNC_ROOMS
             }
@@ -139,7 +143,9 @@ class KefirBackgroundService : Service() {
             .build()
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(BG_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(BG_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(BG_NOTIF_ID, notification)

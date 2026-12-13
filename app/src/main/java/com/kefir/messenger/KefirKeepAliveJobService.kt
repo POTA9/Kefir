@@ -39,7 +39,7 @@ class KefirKeepAliveJobService : JobService() {
     }
 
     override fun onStartJob(params: JobParameters?): Boolean {
-        if (AppPrefs.isBackgroundEnabled(this) && AppPrefs.getRooms(this).isNotEmpty()) {
+        if (AppPrefs.isTilePinned(this) && AppPrefs.getRooms(this).isNotEmpty()) {
             try {
                 val intent = Intent(this, KefirBackgroundService::class.java).apply {
                     action = KefirBackgroundService.ACTION_SYNC_ROOMS
