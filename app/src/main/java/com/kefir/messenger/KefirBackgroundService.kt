@@ -42,6 +42,7 @@ class KefirBackgroundService : Service() {
     private data class ListenerEntry(val query: Query, val listener: ChildEventListener)
 
     private val roomListeners = mutableMapOf<String, ListenerEntry>()
+    private val unreadMsgIdsByRoom = mutableMapOf<String, MutableSet<String>>()
     private var database: FirebaseDatabase? = null
 
     override fun onCreate() {
@@ -70,6 +71,7 @@ class KefirBackgroundService : Service() {
         }
         if (intent?.action == ACTION_CLEAR_UNREAD_BADGE) {
             hasUnreadAlert = false
+            unreadMsgIdsByRoom.clear()
         }
         startForegroundCompat()
         refreshRoomListeners()
@@ -215,6 +217,7 @@ class KefirBackgroundService : Service() {
                 var maxTsSeen = lastNotifiedTs
 
                 for (child in snapshot.children) {
+                    val key = child.key ?: continue
                     val ts = child.child("ts").getValue(Long::class.java) ?: 0L
                     val from = child.child("from").getValue(String::class.java) ?: ""
                     val deleted = child.child("deleted").getValue(Boolean::class.java) ?: false
@@ -229,6 +232,7 @@ class KefirBackgroundService : Service() {
                     val isUndelivered = !delivered
                     if (isUndelivered || isNewerThanLast) {
                         hasUnreadToNotify = true
+                        unreadMsgIdsByRoom.getOrPut(room.roomId) { mutableSetOf() }.add(key)
                     }
                 }
 
@@ -260,10 +264,11 @@ class KefirBackgroundService : Service() {
 
         val query = db.getReference("rooms/${room.roomId}/messages")
             .orderByKey()
-            .limitToLast(1)
+            .limitToLast(15)
 
         val listener = object : ChildEventListener {
             override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
+                val key = snapshot.key ?: return
                 val ts = snapshot.child("ts").getValue(Long::class.java) ?: 0L
                 val from = snapshot.child("from").getValue(String::class.java) ?: ""
                 val deleted = snapshot.child("deleted").getValue(Boolean::class.java) ?: false
@@ -280,14 +285,27 @@ class KefirBackgroundService : Service() {
                     AppPrefs.getCurrentRoomId(this@KefirBackgroundService) == room.roomId
                 if (isViewingThisRoom) return
 
+                unreadMsgIdsByRoom.getOrPut(room.roomId) { mutableSetOf() }.add(key)
+
                 val latestName = AppPrefs.getRooms(this@KefirBackgroundService)
                     .firstOrNull { it.roomId == room.roomId }?.name ?: room.name
 
                 showIncomingMessageNotification(room.roomId, latestName)
             }
 
-            override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {}
-            override fun onChildRemoved(snapshot: DataSnapshot) {}
+            override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {
+                val key = snapshot.key ?: return
+                val deleted = snapshot.child("deleted").getValue(Boolean::class.java) ?: false
+                if (deleted) {
+                    handleMessageRevoked(room.roomId, key)
+                }
+            }
+
+            override fun onChildRemoved(snapshot: DataSnapshot) {
+                val key = snapshot.key ?: return
+                handleMessageRevoked(room.roomId, key)
+            }
+
             override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
             override fun onCancelled(error: DatabaseError) {}
         }
@@ -325,6 +343,22 @@ class KefirBackgroundService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(BG_NOTIF_ID, buildBackgroundNotification(true))
         manager.notify(roomId.hashCode(), notification)
+    }
+
+    private fun handleMessageRevoked(roomId: String, messageKey: String) {
+        val roomUnread = unreadMsgIdsByRoom[roomId] ?: return
+        if (!roomUnread.remove(messageKey)) return
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (roomUnread.isEmpty()) {
+            unreadMsgIdsByRoom.remove(roomId)
+            manager.cancel(roomId.hashCode())
+        }
+
+        if (unreadMsgIdsByRoom.values.all { it.isEmpty() } && hasUnreadAlert) {
+            hasUnreadAlert = false
+            manager.notify(BG_NOTIF_ID, buildBackgroundNotification(false))
+        }
     }
 
     private fun clearAllListeners() {
