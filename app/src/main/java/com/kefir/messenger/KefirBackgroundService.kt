@@ -73,6 +73,7 @@ class KefirBackgroundService : Service() {
             hasUnreadAlert = false
             unreadMsgIdsByRoom.clear()
         }
+        clearCurrentRoomNotificationsIfForeground()
         startForegroundCompat()
         refreshRoomListeners()
         isRunning = true
@@ -343,6 +344,19 @@ class KefirBackgroundService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(BG_NOTIF_ID, buildBackgroundNotification(true))
         manager.notify(roomId.hashCode(), notification)
+    }
+
+    private fun clearCurrentRoomNotificationsIfForeground() {
+        if (!AppPrefs.isAppInForeground(this)) return
+        val currentRoomId = AppPrefs.getCurrentRoomId(this)
+        if (currentRoomId.isEmpty()) return
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(currentRoomId.hashCode())
+        val removed = unreadMsgIdsByRoom.remove(currentRoomId) != null
+        if (removed && unreadMsgIdsByRoom.values.all { it.isEmpty() } && hasUnreadAlert) {
+            hasUnreadAlert = false
+        }
     }
 
     private fun handleMessageRevoked(roomId: String, messageKey: String) {
