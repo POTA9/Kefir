@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ComponentName
+import android.app.NotificationManager
 import android.content.Intent
 import android.service.quicksettings.TileService
 import android.content.pm.PackageManager
@@ -186,9 +187,31 @@ class MainActivity : AppCompatActivity() {
         refreshQuickTile()
     }
 
+    private fun clearUnreadNotifications() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                nm.activeNotifications
+                    .filter { it.id != KefirBackgroundService.BG_NOTIF_ID }
+                    .forEach { nm.cancel(it.id) }
+            }
+            if (KefirBackgroundService.hasUnreadAlert) {
+                KefirBackgroundService.hasUnreadAlert = false
+                if (KefirBackgroundService.isRunning) {
+                    val intent = Intent(this, KefirBackgroundService::class.java).apply {
+                        action = KefirBackgroundService.ACTION_CLEAR_UNREAD_BADGE
+                    }
+                    startService(intent)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         AppPrefs.setAppInForeground(this, true)
+        clearUnreadNotifications()
         webView.onResume()
         if (isPageLoaded) {
             webView.post {

@@ -28,12 +28,15 @@ class KefirBackgroundService : Service() {
 
     companion object {
         const val ACTION_SYNC_ROOMS = "com.kefir.messenger.ACTION_SYNC_ROOMS"
+        const val ACTION_CLEAR_UNREAD_BADGE = "com.kefir.messenger.ACTION_CLEAR_UNREAD_BADGE"
         const val EXTRA_ROOM_ID = "roomId"
         private const val BG_CHANNEL_ID = "kefir_bg_channel_v3"
         private const val MSG_CHANNEL_ID = "kefir_msg_channel"
-        private const val BG_NOTIF_ID = 1001
+        const val BG_NOTIF_ID = 1001
         @Volatile
         var isRunning: Boolean = false
+        @Volatile
+        var hasUnreadAlert: Boolean = false
     }
 
     private data class ListenerEntry(val query: Query, val listener: ChildEventListener)
@@ -65,6 +68,9 @@ class KefirBackgroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_CLEAR_UNREAD_BADGE) {
+            hasUnreadAlert = false
+        }
         startForegroundCompat()
         refreshRoomListeners()
         isRunning = true
@@ -77,6 +83,7 @@ class KefirBackgroundService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        hasUnreadAlert = false
         clearAllListeners()
         requestTileRefresh()
         super.onDestroy()
@@ -122,7 +129,7 @@ class KefirBackgroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startForegroundCompat() {
+    private fun buildBackgroundNotification(hasUnread: Boolean): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -130,15 +137,22 @@ class KefirBackgroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification: Notification = NotificationCompat.Builder(this, BG_CHANNEL_ID)
+        val iconRes = if (hasUnread) R.drawable.ic_notification else R.drawable.ic_bg_cup_empty
+
+        return NotificationCompat.Builder(this, BG_CHANNEL_ID)
             .setContentTitle("Кефир")
             .setContentText("Ожидание новых сообщений в фоне")
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(iconRes)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup("kefir_bg")
             .setContentIntent(openAppIntent)
             .build()
+    }
+
+    private fun startForegroundCompat() {
+        val notification = buildBackgroundNotification(hasUnreadAlert)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -303,10 +317,13 @@ class KefirBackgroundService : Service() {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setGroup("kefir_msg_$roomId")
             .setContentIntent(pendingIntent)
             .build()
 
+        hasUnreadAlert = true
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(BG_NOTIF_ID, buildBackgroundNotification(true))
         manager.notify(roomId.hashCode(), notification)
     }
 
