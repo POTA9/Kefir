@@ -29,7 +29,7 @@ class KefirBackgroundService : Service() {
     companion object {
         const val ACTION_SYNC_ROOMS = "com.kefir.messenger.ACTION_SYNC_ROOMS"
         const val EXTRA_ROOM_ID = "roomId"
-        private const val BG_CHANNEL_ID = "kefir_bg_channel_v2"
+        private const val BG_CHANNEL_ID = "kefir_bg_channel_v3"
         private const val MSG_CHANNEL_ID = "kefir_msg_channel"
         private const val BG_NOTIF_ID = 1001
         @Volatile
@@ -49,9 +49,7 @@ class KefirBackgroundService : Service() {
         initFirebase()
         refreshRoomListeners()
         if (AppPrefs.isTilePinned(this)) {
-            if (AppPrefs.isTilePinned(this)) {
             KefirKeepAliveJobService.schedule(this)
-        }
         }
     }
 
@@ -138,7 +136,7 @@ class KefirBackgroundService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openAppIntent)
             .build()
 
@@ -321,14 +319,17 @@ class KefirBackgroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+            manager.deleteNotificationChannel("kefir_bg_channel_v2")
+
             val bgChannel = NotificationChannel(
                 BG_CHANNEL_ID,
                 "Фоновая работа",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Поддержание соединения для получения сообщений в фоне"
                 setShowBadge(false)
                 setSound(null, null)
+                enableVibration(false)
             }
             manager.createNotificationChannel(bgChannel)
 
