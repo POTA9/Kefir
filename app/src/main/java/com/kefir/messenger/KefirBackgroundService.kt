@@ -100,6 +100,19 @@ class KefirBackgroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!AppPrefs.isTilePinned(this)) {
+            AppPrefs.setBackgroundEnabled(this, false)
+            KefirKeepAliveJobService.cancel(this)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            stopSelf()
+            super.onTaskRemoved(rootIntent)
+            return
+        }
         if (AppPrefs.isTilePinned(this) && AppPrefs.getRooms(this).isNotEmpty()) {
             val restartIntent = Intent(applicationContext, KefirBackgroundService::class.java).apply {
                 action = ACTION_SYNC_ROOMS

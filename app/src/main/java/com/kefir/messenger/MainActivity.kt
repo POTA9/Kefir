@@ -230,16 +230,21 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         if (!isChangingConfigurations) {
             AppPrefs.setAppInForeground(this, false)
-            if (!AppPrefs.isTilePinned(this)) {
-                AppPrefs.setBackgroundEnabled(this, false)
-                KefirKeepAliveJobService.cancel(this)
-                try {
-                    stopService(Intent(this, KefirBackgroundService::class.java))
-                } catch (_: Exception) {
-                }
+            refreshQuickTile()
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations && !AppPrefs.isTilePinned(this)) {
+            AppPrefs.setBackgroundEnabled(this, false)
+            KefirKeepAliveJobService.cancel(this)
+            try {
+                stopService(Intent(this, KefirBackgroundService::class.java))
+            } catch (_: Exception) {
             }
             refreshQuickTile()
         }
+        super.onDestroy()
     }
 
     private fun refreshQuickTile() {
