@@ -149,6 +149,7 @@ class KefirBackgroundService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setGroup("kefir_bg")
             .setContentIntent(openAppIntent)
             .build()
