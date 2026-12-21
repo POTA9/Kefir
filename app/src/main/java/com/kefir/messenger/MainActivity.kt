@@ -3,21 +3,28 @@ package com.kefir.messenger
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.ComponentName
-import android.app.NotificationManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
-import android.service.quicksettings.TileService
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.service.quicksettings.TileService
 import android.text.InputType
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -25,23 +32,49 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var pendingRoomToOpen: String? = null
+    private var pendingOpenAttachments = false
     private var isPageLoaded = false
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ ->
         startBackgroundServiceIfNeeded()
+    }
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback ?: return@registerForActivityResult
+        filePathCallback = null
+        val uris = mutableListOf<Uri>()
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            val data = result.data!!
+            val clipData = data.clipData
+            if (clipData != null) {
+                for (i in 0 until clipData.itemCount) {
+                    clipData.getItemAt(i).uri?.let { uris.add(it) }
+                }
+            } else {
+                data.data?.let { uris.add(it) }
+            }
+        }
+        callback.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -52,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         window.navigationBarColor = Color.parseColor("#0b0b16")
 
         pendingRoomToOpen = intent?.getStringExtra(KefirBackgroundService.EXTRA_ROOM_ID)
+        pendingOpenAttachments = intent?.getBooleanExtra(EXTRA_OPEN_ATTACHMENTS, false) ?: false
 
         webView = WebView(this)
         setContentView(webView)
@@ -72,6 +106,8 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = true
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
         }
 
         webView.setBackgroundColor(Color.parseColor("#0b0b16"))
@@ -85,18 +121,85 @@ class MainActivity : AppCompatActivity() {
                 return assetLoader.shouldInterceptRequest(request.url)
             }
 
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url ?: return false
+                if (url.host == "appassets.androidplatform.net") return false
+                if (url.scheme == "http" || url.scheme == "https") {
+                    openExternalUrl(url)
+                    return true
+                }
+                return false
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isPageLoaded = true
                 val roomId = pendingRoomToOpen
+                val openAtt = pendingOpenAttachments
                 if (!roomId.isNullOrEmpty()) {
                     pendingRoomToOpen = null
-                    openRoomInWebView(roomId)
+                    pendingOpenAttachments = false
+                    openRoomInWebView(roomId, openAtt)
                 }
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                return try {
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Выберите файл"))
+                    true
+                } catch (_: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    false
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                val href = view?.hitTestResult?.extra
+                if (!href.isNullOrEmpty() && (href.startsWith("http://") || href.startsWith("https://"))) {
+                    openExternalUrl(Uri.parse(href))
+                }
+                val tempWebView = WebView(this@MainActivity).apply {
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            v: WebView?,
+                            req: WebResourceRequest?
+                        ): Boolean {
+                            val u = req?.url
+                            if (u != null && (u.scheme == "http" || u.scheme == "https")) {
+                                openExternalUrl(u)
+                            }
+                            v?.destroy()
+                            return true
+                        }
+                    }
+                }
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+
             override fun onJsAlert(
                 view: WebView?,
                 url: String?,
@@ -152,7 +255,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 webView.evaluateJavascript(
-                    "(function(){var s=document.getElementById('sidebar');if(s&&s.classList.contains('open')){if(typeof closeSidebarNow==='function')closeSidebarNow();return 'closed';}return 'exit';})()"
+                    "(function(){var a=document.getElementById('attachmentsPanel');if(a&&a.classList.contains('active')){var b=document.getElementById('attBackBtn');if(b)b.click();return 'closed';}var s=document.getElementById('sidebar');if(s&&s.classList.contains('open')){if(typeof closeSidebarNow==='function')closeSidebarNow();return 'closed';}return 'exit';})()"
                 ) { res ->
                     if (res != "\"closed\"") {
                         moveTaskToBack(true)
@@ -166,15 +269,27 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
     }
 
+    private fun openExternalUrl(uri: Uri) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val roomId = intent.getStringExtra(KefirBackgroundService.EXTRA_ROOM_ID)
+        val openAtt = intent.getBooleanExtra(EXTRA_OPEN_ATTACHMENTS, false)
         if (!roomId.isNullOrEmpty()) {
             if (isPageLoaded) {
-                openRoomInWebView(roomId)
+                openRoomInWebView(roomId, openAtt)
             } else {
                 pendingRoomToOpen = roomId
+                pendingOpenAttachments = openAtt
             }
         }
     }
@@ -254,10 +369,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openRoomInWebView(roomId: String) {
+    private fun openRoomInWebView(roomId: String, openAttachments: Boolean = false) {
         val safeRoomId = JSONObject.quote(roomId)
+        val flag = if (openAttachments) "true" else "false"
         webView.post {
-            webView.evaluateJavascript("if(window.openRoomFromAndroid){window.openRoomFromAndroid($safeRoomId);}", null)
+            webView.evaluateJavascript("if(window.openRoomFromAndroid){window.openRoomFromAndroid($safeRoomId,$flag);}", null)
         }
     }
 
@@ -315,5 +431,76 @@ class MainActivity : AppCompatActivity() {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Kefir", text))
         }
+
+        @JavascriptInterface
+        fun saveFileBase64(base64Data: String, fileName: String, mimeType: String) {
+            try {
+                val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
+                val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                val safeMime = mimeType.ifBlank { "application/octet-stream" }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, safeMime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri != null) {
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dir.exists()) dir.mkdirs()
+                    FileOutputStream(File(dir, safeName)).use { it.write(bytes) }
+                }
+                runOnUiThread {
+                    Toast.makeText(applicationContext, "Сохранено в Загрузки: $safeName", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    Toast.makeText(applicationContext, "Не удалось сохранить файл", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun notifyAttachment(roomTitle: String, fileName: String, sizeText: String, roomId: String) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    applicationContext,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return
+            }
+            try {
+                val intent = Intent(applicationContext, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(KefirBackgroundService.EXTRA_ROOM_ID, roomId)
+                    putExtra(EXTRA_OPEN_ATTACHMENTS, true)
+                }
+                val pi = PendingIntent.getActivity(
+                    applicationContext,
+                    ("att_$roomId").hashCode(),
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notification = NotificationCompat.Builder(applicationContext, "kefir_msg_channel")
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(roomTitle.ifBlank { "Кефир" })
+                    .setContentText("📎 Новое вложение: $fileName$sizeText")
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(pi)
+                    .build()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(("att_$roomId").hashCode(), notification)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ATTACHMENTS = "openAttachments"
     }
 }
