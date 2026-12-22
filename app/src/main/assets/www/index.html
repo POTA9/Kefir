@@ -2110,6 +2110,29 @@ a,
     user-select: none;
     -webkit-user-select: none;
 }
+.message,
+.message-text,
+.reply-quote,
+.reply-quote-text {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+}
+.messages-container,
+.message-wrapper,
+.message-content,
+.message {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.message-text,
+.reply-quote-text {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+}
 
     </style>
     <!-- Firebase SDK -->
@@ -3848,7 +3871,44 @@ function closeMessageContextMenu() {
     if (msgCtxMenu) msgCtxMenu.classList.remove('show');
     if (msgCtxBackdrop) msgCtxBackdrop.classList.remove('show');
 }
+document.addEventListener('pointerdown', (e) => {
+    if (msgCtxMenu && msgCtxMenu.classList.contains('show') && !e.target.closest('.msg-ctx-menu')) {
+        closeMessageContextMenu();
+    }
 
+    if (e.target.closest('button, a, input, textarea, .msg-ctx-menu')) return;
+    if (e.pointerType === 'touch' && e.target.closest('.message-text')) return;
+
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+    try {
+        sel.removeAllRanges();
+    } catch (_) {}
+}, true);
+
+
+
+let recentSelectionEndUntil = 0;
+
+document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection ? window.getSelection() : null;
+    const hasText = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+    if (hasText) {
+        recentSelectionEndUntil = Date.now() + 300;
+        if (msgCtxMenu && msgCtxMenu.classList.contains('show')) {
+            closeMessageContextMenu();
+        }
+    } else if (recentSelectionEndUntil > 0) {
+        recentSelectionEndUntil = Date.now() + 250;
+    }
+});
+
+function hasActiveTextSelection(targetEl) {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) return false;
+    if (!targetEl || !sel.anchorNode || !sel.focusNode) return true;
+    return targetEl.contains(sel.anchorNode) || targetEl.contains(sel.focusNode);
+}
 
 
 if (msgCtxBackdrop) {
@@ -4965,7 +5025,7 @@ function createMessageElement(text, isOwn, timestamp, isDelivered, messageId, me
         window.addEventListener('pointerup', onPointerEnd);
         window.addEventListener('pointercancel', onPointerEnd);
         pressTimer = setTimeout(() => {
-            if (!pointerDown || isSwiping) return;
+            if (!pointerDown || isSwiping || hasActiveTextSelection(msgEl)) return;
             longPressed = true;
             if (navigator.vibrate) try { navigator.vibrate(15); } catch (_) {}
             openMessageContextMenu(e.clientX, e.clientY, { messageId, text: msgEl.dataset.plainText !== undefined ? msgEl.dataset.plainText : text, isOwn, messageFrom });
@@ -5020,6 +5080,10 @@ function createMessageElement(text, isOwn, timestamp, isDelivered, messageId, me
     wrapper.addEventListener('pointerdown', onPointerDown);
     wrapper.addEventListener('contextmenu', (e) => {
         if (e.target.closest('a')) return;
+        if (hasActiveTextSelection(msgEl)) {
+            closeMessageContextMenu();
+            return;
+        }
         e.preventDefault();
         openMessageContextMenu(e.clientX, e.clientY, { messageId, text: msgEl.dataset.plainText !== undefined ? msgEl.dataset.plainText : text, isOwn, messageFrom });
     });
