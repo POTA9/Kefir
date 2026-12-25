@@ -47,7 +47,7 @@ class KefirBackgroundService : Service() {
 
     private val roomListeners = mutableMapOf<String, ListenerEntry>()
     private val callListeners = mutableMapOf<String, CallListenerEntry>()
-    private val activeCallKeysByRoom = mutableMapOf<String, String>()
+    private val notifiedCallRooms = mutableSetOf<String>()
     private val unreadMsgIdsByRoom = mutableMapOf<String, MutableSet<String>>()
     private var database: FirebaseDatabase? = null
 
@@ -218,7 +218,7 @@ class KefirBackgroundService : Service() {
         val callToRemove = callListeners.keys.filter { it !in activeIds }
         for (id in callToRemove) {
             callListeners.remove(id)?.let { it.query.removeEventListener(it.listener) }
-            activeCallKeysByRoom.remove(id)
+            notifiedCallRooms.remove(id)
             cancelIncomingCallNotification(id)
         }
 
@@ -363,22 +363,18 @@ class KefirBackgroundService : Service() {
                 }
 
                 if (activePeers.isEmpty()) {
-                    activeCallKeysByRoom.remove(room.roomId)
+                    notifiedCallRooms.remove(room.roomId)
                     cancelIncomingCallNotification(room.roomId)
                     return
                 }
-
-                val sessionKey = activePeers
-                    .sortedBy { it.first }
-                    .joinToString(",") { "${it.first}@${it.second}" }
 
                 if (AppPrefs.isAppInForeground(this@KefirBackgroundService)) {
                     cancelIncomingCallNotification(room.roomId)
                     return
                 }
 
-                if (activeCallKeysByRoom[room.roomId] == sessionKey) return
-                activeCallKeysByRoom[room.roomId] = sessionKey
+                if (room.roomId in notifiedCallRooms) return
+                notifiedCallRooms.add(room.roomId)
 
                 val latestName = AppPrefs.getRooms(this@KefirBackgroundService)
                     .firstOrNull { it.roomId == room.roomId }?.name ?: room.name
@@ -471,7 +467,7 @@ class KefirBackgroundService : Service() {
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(currentRoomId.hashCode())
-        activeCallKeysByRoom.keys.toList().forEach { rid ->
+        notifiedCallRooms.toList().forEach { rid ->
             cancelIncomingCallNotification(rid)
         }
         val removed = unreadMsgIdsByRoom.remove(currentRoomId) != null
@@ -501,8 +497,8 @@ class KefirBackgroundService : Service() {
         roomListeners.clear()
         callListeners.values.forEach { it.query.removeEventListener(it.listener) }
         callListeners.clear()
-        activeCallKeysByRoom.keys.toList().forEach { cancelIncomingCallNotification(it) }
-        activeCallKeysByRoom.clear()
+        notifiedCallRooms.toList().forEach { cancelIncomingCallNotification(it) }
+        notifiedCallRooms.clear()
     }
 
     private fun createNotificationChannels() {
