@@ -22,6 +22,7 @@ import android.service.quicksettings.TileService
 import android.text.InputType
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.ValueCallback
@@ -50,6 +51,34 @@ class MainActivity : AppCompatActivity() {
     private var pendingOpenAttachments = false
     private var isPageLoaded = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val req = pendingWebPermissionRequest ?: return@registerForActivityResult
+        pendingWebPermissionRequest = null
+        val allowed = mutableListOf<String>()
+        req.resources.forEach { res ->
+            when (res) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                    val ok = results[Manifest.permission.RECORD_AUDIO] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    if (ok) allowed.add(res)
+                }
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                    val ok = results[Manifest.permission.CAMERA] == true ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    if (ok) allowed.add(res)
+                }
+            }
+        }
+        if (allowed.isNotEmpty()) {
+            req.grant(allowed.toTypedArray())
+        } else {
+            req.deny()
+        }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -95,6 +124,7 @@ class MainActivity : AppCompatActivity() {
             .build()
 
         webView.settings.apply {
+            mediaPlaybackRequiresUserGesture = false
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -148,6 +178,38 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    val needed = mutableListOf<String>()
+                    val grantable = mutableListOf<String>()
+                    request.resources.forEach { res ->
+                        when (res) {
+                            PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    grantable.add(res)
+                                } else {
+                                    needed.add(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                            PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    grantable.add(res)
+                                } else {
+                                    needed.add(Manifest.permission.CAMERA)
+                                }
+                            }
+                        }
+                    }
+                    if (needed.isEmpty()) {
+                        if (grantable.isNotEmpty()) request.grant(grantable.toTypedArray()) else request.deny()
+                    } else {
+                        pendingWebPermissionRequest?.deny()
+                        pendingWebPermissionRequest = request
+                        mediaPermissionLauncher.launch(needed.distinct().toTypedArray())
+                    }
+                }
+            }
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
