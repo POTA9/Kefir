@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.Context
 import android.content.ComponentName
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.service.quicksettings.TileService
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -32,6 +34,7 @@ class KefirBackgroundService : Service() {
         const val EXTRA_ROOM_ID = "roomId"
         private const val BG_CHANNEL_ID = "kefir_bg_channel_v3"
         private const val MSG_CHANNEL_ID = "kefir_msg_channel"
+        private const val CALL_CHANNEL_ID = "kefir_call_channel"
         const val BG_NOTIF_ID = 1001
         @Volatile
         var isRunning: Boolean = false
@@ -40,8 +43,11 @@ class KefirBackgroundService : Service() {
     }
 
     private data class ListenerEntry(val query: Query, val listener: ChildEventListener)
+    private data class CallListenerEntry(val query: Query, val listener: ValueEventListener)
 
     private val roomListeners = mutableMapOf<String, ListenerEntry>()
+    private val callListeners = mutableMapOf<String, CallListenerEntry>()
+    private val activeCallKeysByRoom = mutableMapOf<String, String>()
     private val unreadMsgIdsByRoom = mutableMapOf<String, MutableSet<String>>()
     private var database: FirebaseDatabase? = null
 
@@ -209,6 +215,12 @@ class KefirBackgroundService : Service() {
         for (id in toRemove) {
             roomListeners.remove(id)?.let { it.query.removeEventListener(it.listener) }
         }
+        val callToRemove = callListeners.keys.filter { it !in activeIds }
+        for (id in callToRemove) {
+            callListeners.remove(id)?.let { it.query.removeEventListener(it.listener) }
+            activeCallKeysByRoom.remove(id)
+            cancelIncomingCallNotification(id)
+        }
 
         if (rooms.isEmpty()) {
             stopSelf()
@@ -218,6 +230,9 @@ class KefirBackgroundService : Service() {
         for (room in rooms) {
             if (!roomListeners.containsKey(room.roomId)) {
                 checkUnreadMessagesAndAttach(db, room)
+            }
+            if (!callListeners.containsKey(room.roomId)) {
+                attachCallListener(db, room)
             }
         }
     }
@@ -329,6 +344,95 @@ class KefirBackgroundService : Service() {
         roomListeners[room.roomId] = ListenerEntry(query, listener)
     }
 
+    private fun callNotifId(roomId: String): Int = ("call_$roomId").hashCode()
+
+    private fun attachCallListener(db: FirebaseDatabase, room: RoomInfo) {
+        if (callListeners.containsKey(room.roomId)) return
+
+        val query = db.getReference("rooms/${room.roomId}/callState")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val myUserId = AppPrefs.getUserId(this@KefirBackgroundService)
+                val activePeers = mutableListOf<Pair<String, Long>>()
+
+                for (child in snapshot.children) {
+                    val uid = child.key ?: continue
+                    if (uid.isEmpty() || uid == myUserId || child.value == null) continue
+                    val joinedAt = child.child("joinedAt").getValue(Long::class.java) ?: 0L
+                    activePeers.add(uid to joinedAt)
+                }
+
+                if (activePeers.isEmpty()) {
+                    activeCallKeysByRoom.remove(room.roomId)
+                    cancelIncomingCallNotification(room.roomId)
+                    return
+                }
+
+                val sessionKey = activePeers
+                    .sortedBy { it.first }
+                    .joinToString(",") { "${it.first}@${it.second}" }
+
+                if (AppPrefs.isAppInForeground(this@KefirBackgroundService)) {
+                    cancelIncomingCallNotification(room.roomId)
+                    return
+                }
+
+                if (activeCallKeysByRoom[room.roomId] == sessionKey) return
+                activeCallKeysByRoom[room.roomId] = sessionKey
+
+                val latestName = AppPrefs.getRooms(this@KefirBackgroundService)
+                    .firstOrNull { it.roomId == room.roomId }?.name ?: room.name
+                showIncomingCallNotification(room.roomId, latestName, activePeers.size)
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+
+        query.addValueEventListener(listener)
+        callListeners[room.roomId] = CallListenerEntry(query, listener)
+    }
+
+    private fun showIncomingCallNotification(roomId: String, roomTitle: String, peerCount: Int) {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ROOM_ID, roomId)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            callNotifId(roomId),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val body = if (peerCount > 1) "Входящий звонок ($peerCount уч.)" else "Входящий звонок"
+        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+
+        val notification = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+            .setContentTitle(roomTitle)
+            .setContentText(body)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setAutoCancel(true)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSound(ringtoneUri)
+            .setGroup("kefir_call_$roomId")
+            .setContentIntent(pendingIntent)
+            .build()
+            .apply {
+                flags = flags or Notification.FLAG_INSISTENT
+            }
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(callNotifId(roomId), notification)
+    }
+
+    private fun cancelIncomingCallNotification(roomId: String) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(callNotifId(roomId))
+    }
+
     private fun showIncomingMessageNotification(roomId: String, roomTitle: String) {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -367,6 +471,9 @@ class KefirBackgroundService : Service() {
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(currentRoomId.hashCode())
+        activeCallKeysByRoom.keys.toList().forEach { rid ->
+            cancelIncomingCallNotification(rid)
+        }
         val removed = unreadMsgIdsByRoom.remove(currentRoomId) != null
         if (removed && unreadMsgIdsByRoom.values.all { it.isEmpty() } && hasUnreadAlert) {
             hasUnreadAlert = false
@@ -392,6 +499,10 @@ class KefirBackgroundService : Service() {
     private fun clearAllListeners() {
         roomListeners.values.forEach { it.query.removeEventListener(it.listener) }
         roomListeners.clear()
+        callListeners.values.forEach { it.query.removeEventListener(it.listener) }
+        callListeners.clear()
+        activeCallKeysByRoom.keys.toList().forEach { cancelIncomingCallNotification(it) }
+        activeCallKeysByRoom.clear()
     }
 
     private fun createNotificationChannels() {
@@ -422,6 +533,23 @@ class KefirBackgroundService : Service() {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(msgChannel)
+
+            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val callChannel = NotificationChannel(
+                CALL_CHANNEL_ID,
+                "Входящие звонки",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Уведомления о входящих звонках в Кефир"
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(ringtoneUri, audioAttrs)
+            }
+            manager.createNotificationChannel(callChannel)
         }
     }
 }
